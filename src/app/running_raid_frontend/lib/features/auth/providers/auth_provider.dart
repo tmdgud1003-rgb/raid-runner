@@ -83,14 +83,17 @@ class AuthNotifier extends Notifier<AuthState> {
   Dio get _dio => Dio(
         BaseOptions(
           baseUrl: ApiConstants.baseUrl,
-          connectTimeout: const Duration(seconds: 10),
-          receiveTimeout: const Duration(seconds: 10),
+          connectTimeout: const Duration(seconds: 30),
+          receiveTimeout: const Duration(seconds: 30),
           headers: {'Content-Type': 'application/json'},
         ),
       );
 
   /// 앱 시작 시 저장된 로그인 세션 복원
   Future<bool> restoreSession() async {
+    if (state.isAuthenticated) {
+      return true;
+    }
     try {
       final session = await _storage.getAuthSession();
       final token = session['token'];
@@ -248,13 +251,17 @@ class AuthNotifier extends Notifier<AuthState> {
         return false;
       }
 
-      await _storage.saveAuthSession(
-        token: token,
-        userId: loggedInUser.id,
-        email: loggedInUser.email,
-        nickname: loggedInUser.nickname,
-        role: loggedInUser.isAdmin ? 'ADMIN' : 'USER',
-      );
+      try {
+        await _storage.saveAuthSession(
+          token: token,
+          userId: loggedInUser.id,
+          email: loggedInUser.email,
+          nickname: loggedInUser.nickname,
+          role: loggedInUser.isAdmin ? 'ADMIN' : 'USER',
+        );
+      } catch (_) {
+        // 기기 보안 저장소 오류 시에도 메모리 세션으로 로그인 진행
+      }
 
       state = state.copyWith(
         isLoading: false,
@@ -288,6 +295,12 @@ class AuthNotifier extends Notifier<AuthState> {
             ? '서버에 연결할 수 없습니다. 네트워크 또는 서버 주소를 확인해 주세요.'
             : (serverMsg?.toString() ??
                 '로그인 실패 ($statusCode) ($nextAttempts/5)'),
+      );
+      return false;
+    } catch (e) {
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: '로그인 처리 중 오류가 발생했습니다: $e',
       );
       return false;
     }

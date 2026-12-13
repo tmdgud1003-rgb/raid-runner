@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -13,22 +14,38 @@ import '../../features/mypage/screens/run_detail_screen.dart';
 import '../../features/raid/screens/raid_screen.dart';
 import '../../features/running/screens/running_screen.dart';
 
-final appRouterProvider = Provider<GoRouter>((ref) {
-  final authState = ref.watch(authProvider);
+class _RouterRefreshNotifier extends ChangeNotifier {
+  void notify() => notifyListeners();
+}
 
-  return GoRouter(
+final appRouterProvider = Provider<GoRouter>((ref) {
+  final refreshNotifier = _RouterRefreshNotifier();
+  ref.onDispose(refreshNotifier.dispose);
+
+  ref.listen<bool>(
+    authProvider.select((state) => state.isAuthenticated),
+    (previous, next) {
+      if (previous != next) {
+        refreshNotifier.notify();
+      }
+    },
+  );
+
+  final router = GoRouter(
     initialLocation: '/splash',
+    refreshListenable: refreshNotifier,
     redirect: (context, state) {
       final path = state.uri.path;
       final isSplash = path == '/splash';
       final isAuthRoute = path == '/login' || path == '/signup';
+      final isAuthenticated = ref.read(authProvider).isAuthenticated;
 
       if (isSplash) return null;
 
-      if (!authState.isAuthenticated && !isAuthRoute) {
+      if (!isAuthenticated && !isAuthRoute) {
         return '/login';
       }
-      if (authState.isAuthenticated && isAuthRoute) {
+      if (isAuthenticated && isAuthRoute) {
         return '/home';
       }
       return null;
@@ -36,20 +53,20 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     routes: [
       GoRoute(
         path: '/splash',
-        builder: (_, __) => const SplashScreen(),
+        builder: (_, _) => const SplashScreen(),
       ),
       GoRoute(
         path: '/login',
-        builder: (_, __) => const LoginScreen(),
+        builder: (_, _) => const LoginScreen(),
       ),
       GoRoute(
         path: '/signup',
-        builder: (_, __) => const SignupScreen(),
+        builder: (_, _) => const SignupScreen(),
       ),
       // 하단 네비게이션 바 없이 풀스크린으로 열리는 개인 러닝 지도 화면
       GoRoute(
         path: '/running',
-        builder: (_, __) => RunningScreen(),
+        builder: (_, _) => const RunningScreen(),
       ),
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) {
@@ -60,7 +77,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: '/home',
-                builder: (_, __) => const HomeWelcomeScreen(),
+                builder: (_, _) => const HomeWelcomeScreen(),
               ),
             ],
           ),
@@ -68,7 +85,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: '/raid',
-                builder: (_, __) => RaidScreen(),
+                builder: (_, _) => const RaidScreen(),
               ),
             ],
           ),
@@ -76,7 +93,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: '/mypage',
-                builder: (_, __) => const MyPageScreen(),
+                builder: (_, _) => const MyPageScreen(),
                 routes: [
                   GoRoute(
                     path: 'run-detail',
@@ -93,4 +110,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
     ],
   );
+
+  ref.onDispose(router.dispose);
+  return router;
 });
