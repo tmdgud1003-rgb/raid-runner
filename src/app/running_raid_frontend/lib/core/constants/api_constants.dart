@@ -1,9 +1,8 @@
 class ApiConstants {
-  // 같은 PC에서 백엔드 서버를 실행 중일 때는 localhost:3000 사용
-  // (팀원 PC 서버에 붙을 때는 http://192.168.114.126:3000 으로 변경)
+  // 배포된 Render 백엔드 기본 주소 (로컬 테스트 시 --dart-define=API_BASE_URL=http://localhost:3000 사용)
   static const String baseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'http://localhost:3000',
+    defaultValue: 'https://running-raid-api.onrender.com',
   );
   static const String socketUrl = String.fromEnvironment(
     'SOCKET_URL',
