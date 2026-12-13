@@ -110,6 +110,7 @@ jobs:
         env:
           GOOGLE_MAPS_API_KEY: ${{ secrets.ANDROID_GOOGLE_MAPS_API_KEY || secrets.GOOGLE_MAPS_API_KEY }}
         run: |
+          echo "GOOGLE_MAPS_API_KEY length: ${#GOOGLE_MAPS_API_KEY}"
           flutter build apk --release \
             --dart-define=API_BASE_URL=${{ env.API_BASE_URL }} \
             --dart-define=SOCKET_URL=${{ env.SOCKET_URL }}
