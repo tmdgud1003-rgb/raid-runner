@@ -1,0 +1,140 @@
+name: Build & Deploy RUN RAID (Web + Android APK)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "src/app/running_raid_frontend/**"
+      - ".github/workflows/build-release.yml"
+  workflow_dispatch:
+    inputs:
+      build_aab:
+        description: "Also build Google Play AAB (app-release.aab)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "run-raid-build-${{ github.ref }}"
+  cancel-in-progress: false
+
+env:
+  FLUTTER_APP_DIR: src/app/running_raid_frontend
+  API_BASE_URL: https://running-raid-api.onrender.com
+  SOCKET_URL: https://running-raid-api.onrender.com
+
+jobs:
+  build-web:
+    name: Build Web (HTTPS)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install Flutter dependencies
+        working-directory: ${{ env.FLUTTER_APP_DIR }}
+        run: flutter pub get
+
+      - name: Build Flutter Web release
+        working-directory: ${{ env.FLUTTER_APP_DIR }}
+        run: |
+          flutter build web --release --no-wasm-dry-run \
+            --base-href "/${{ github.event.repository.name }}/" \
+            --dart-define=API_BASE_URL=${{ env.API_BASE_URL }} \
+            --dart-define=SOCKET_URL=${{ env.SOCKET_URL }}
+          cp build/web/index.html build/web/404.html
+
+      - name: Upload Web bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: run-raid-web-bundle
+          path: ${{ env.FLUTTER_APP_DIR }}/build/web
+          retention-days: 14
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ env.FLUTTER_APP_DIR }}/build/web
+
+  deploy-pages:
+    name: Deploy Web to GitHub Pages
+    needs: build-web
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+  build-android-apk:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install Flutter dependencies
+        working-directory: ${{ env.FLUTTER_APP_DIR }}
+        run: flutter pub get
+
+      - name: Build Android Release APK
+        working-directory: ${{ env.FLUTTER_APP_DIR }}
+        env:
+          GOOGLE_MAPS_API_KEY: ${{ secrets.ANDROID_GOOGLE_MAPS_API_KEY || secrets.GOOGLE_MAPS_API_KEY }}
+        run: |
+          flutter build apk --release \
+            --dart-define=API_BASE_URL=${{ env.API_BASE_URL }} \
+            --dart-define=SOCKET_URL=${{ env.SOCKET_URL }}
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: run-raid-android-apk
+          path: ${{ env.FLUTTER_APP_DIR }}/build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 14
+
+      - name: Build Android App Bundle (AAB) if requested
+        if: ${{ inputs.build_aab == true }}
+        working-directory: ${{ env.FLUTTER_APP_DIR }}
+        env:
+          GOOGLE_MAPS_API_KEY: ${{ secrets.ANDROID_GOOGLE_MAPS_API_KEY || secrets.GOOGLE_MAPS_API_KEY }}
+        run: |
+          flutter build appbundle --release \
+            --dart-define=API_BASE_URL=${{ env.API_BASE_URL }} \
+            --dart-define=SOCKET_URL=${{ env.SOCKET_URL }}
+
+      - name: Upload Android AAB artifact
+        if: ${{ inputs.build_aab == true }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: run-raid-android-aab
+          path: ${{ env.FLUTTER_APP_DIR }}/build/app/outputs/bundle/release/app-release.aab
+          retention-days: 14
