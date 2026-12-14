@@ -37,6 +37,13 @@ CREATE TABLE IF NOT EXISTS raids (
   end_time TIMESTAMPTZ NOT NULL,
   difficulty_tier TEXT NOT NULL
     CHECK (difficulty_tier IN ('IRON', 'BRONZE', 'SILVER', 'GOLD', 'PLATINUM', 'DIAMOND', 'CHALLENGER')),
+  raid_type TEXT NOT NULL DEFAULT 'TIER_RESTRICTED'
+    CHECK (raid_type IN ('TIER_RESTRICTED', 'RANDOM_AUTO_BOSS', 'LIMITED_PARTY')),
+  min_tier TEXT
+    CHECK (min_tier IS NULL OR min_tier IN ('IRON', 'BRONZE', 'SILVER', 'GOLD', 'PLATINUM', 'DIAMOND', 'CHALLENGER')),
+  max_participants INTEGER
+    CHECK (max_participants IS NULL OR max_participants >= 1),
+  is_boss_auto_generated BOOLEAN NOT NULL DEFAULT FALSE,
   target_km_per_user NUMERIC(10, 3) NOT NULL CHECK (target_km_per_user > 0),
   total_hp_km NUMERIC(12, 3) NOT NULL DEFAULT 0 CHECK (total_hp_km >= 0),
   remaining_hp_km NUMERIC(12, 3) NOT NULL DEFAULT 0 CHECK (remaining_hp_km >= 0),

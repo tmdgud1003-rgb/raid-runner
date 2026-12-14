@@ -1,6 +1,7 @@
 import { Server, Socket } from "socket.io";
 import jwt from "jsonwebtoken";
 import { pool, withTransaction } from "../config/database";
+import { generateBossFromAverageTier, meetsMinTier } from "../config/raidRules";
 import { isAuthTokenPayload } from "../middleware/auth";
 import { AuthTokenPayload } from "../types/express";
 
@@ -14,6 +15,12 @@ interface RaidSocket extends Socket {
 
 interface RaidState {
   id: number;
+  boss_name: string;
+  difficulty_tier: string;
+  raid_type: string;
+  min_tier: string | null;
+  max_participants: number | null;
+  is_boss_auto_generated: boolean;
   status: string;
   end_time: Date;
   total_hp_km: string;
@@ -164,6 +171,32 @@ export function registerRaidSocket(io: Server): void {
             throw new Error("Raid is not open for joining.");
           }
 
+          const existingParticipant = await client.query<{ id: string; is_disqualified: boolean }>(
+            "SELECT id, is_disqualified FROM raid_participants WHERE raid_id = $1 AND user_id = $2",
+            [raidId, socket.data.authUser.userId],
+          );
+          const alreadyJoined = existingParticipant.rows.length > 0;
+
+          if (!alreadyJoined) {
+            if (raid.min_tier && !meetsMinTier(socket.data.tier, raid.min_tier)) {
+              throw new Error(
+                `이 레이드는 ${raid.min_tier} 티어 이상만 참여할 수 있습니다. (현재 티어: ${socket.data.tier})`,
+              );
+            }
+            if (raid.max_participants !== null) {
+              const currentCountRes = await client.query<{ count: string }>(
+                "SELECT COUNT(*) AS count FROM raid_participants WHERE raid_id = $1 AND is_disqualified = FALSE",
+                [raidId],
+              );
+              const currentCount = Number(currentCountRes.rows[0]?.count ?? 0);
+              if (currentCount >= raid.max_participants) {
+                throw new Error(
+                  `레이드 정원이 마감되었습니다. (${currentCount}/${raid.max_participants}명)`,
+                );
+              }
+            }
+          }
+
           if (["WAITING", "RUNNING"].includes(raid.status)) {
             await client.query(
               `INSERT INTO raid_participants (raid_id, user_id)
@@ -171,20 +204,40 @@ export function registerRaidSocket(io: Server): void {
                ON CONFLICT (raid_id, user_id) DO NOTHING`,
               [raidId, socket.data.authUser.userId],
             );
-            const participants = await client.query<{ count: string }>(
-              "SELECT COUNT(*) AS count FROM raid_participants WHERE raid_id = $1 AND is_disqualified = FALSE",
+            const participantTiersRes = await client.query<{ tier: string }>(
+              `SELECT u.tier
+               FROM raid_participants p
+               JOIN users u ON u.id = p.user_id
+               WHERE p.raid_id = $1 AND p.is_disqualified = FALSE`,
               [raidId],
             );
-            const count = Math.max(1, Number(participants.rows[0]?.count ?? 0));
-            const totalHp = Number(raid.target_km_per_user) * count;
+            const participantTiers = participantTiersRes.rows.map((r) => r.tier);
+            const count = Math.max(1, participantTiers.length);
+
+            let nextBossName = raid.boss_name;
+            let nextDifficultyTier = raid.difficulty_tier;
+            let nextTargetKmPerUser = Number(raid.target_km_per_user);
+
+            if (raid.raid_type === "RANDOM_AUTO_BOSS" || raid.is_boss_auto_generated) {
+              const generated = generateBossFromAverageTier(participantTiers);
+              nextBossName = generated.bossName;
+              nextDifficultyTier = generated.difficultyTier;
+              nextTargetKmPerUser = generated.targetKmPerUser;
+            }
+
+            const totalHp = nextTargetKmPerUser * count;
             const previousDamage = Math.max(0, Number(raid.total_hp_km) - Number(raid.remaining_hp_km));
             const remainingHp = Math.max(0, totalHp - previousDamage);
             const updated = await client.query<RaidState>(
               `UPDATE raids
-               SET total_hp_km = $2, remaining_hp_km = $3
+               SET boss_name = $2,
+                   difficulty_tier = $3,
+                   target_km_per_user = $4,
+                   total_hp_km = $5,
+                   remaining_hp_km = $6
                WHERE id = $1
                RETURNING *`,
-              [raidId, totalHp, remainingHp],
+              [raidId, nextBossName, nextDifficultyTier, nextTargetKmPerUser, totalHp, remainingHp],
             );
             const updatedRaid = updated.rows[0];
             if (!updatedRaid) {
@@ -212,6 +265,11 @@ export function registerRaidSocket(io: Server): void {
         const topRunner = state.rankings[0];
         io.to(roomName(raidId)).emit("boss_hp_update", {
           raidId,
+          bossName: state.raid.boss_name,
+          difficultyTier: state.raid.difficulty_tier,
+          raidType: state.raid.raid_type,
+          minTier: state.raid.min_tier,
+          maxParticipants: state.raid.max_participants,
           totalHpKm,
           remainingHpKm,
           remainingHp: remainingHpKm,
@@ -225,7 +283,12 @@ export function registerRaidSocket(io: Server): void {
           mvpNickname: topRunner?.nickname ?? null,
         });
       } catch (error) {
-        if (error instanceof Error && error.message === "Raid is not open for joining.") {
+        if (
+          error instanceof Error &&
+          (error.message === "Raid is not open for joining." ||
+            error.message.includes("티어 이상만 참여할 수 있습니다") ||
+            error.message.includes("정원이 마감되었습니다"))
+        ) {
           emitSocketError(socket, error.message);
           return;
         }

@@ -34,6 +34,9 @@ class RaidRankSnapshot {
 }
 
 class BossHpUpdateEvent {
+  final String? raidId;
+  final String? bossName;
+  final String? difficultyTier;
   final double remainingHp;
   final double? totalHp;
   final DateTime? endTime;
@@ -45,6 +48,9 @@ class BossHpUpdateEvent {
   final String? mvpNickname;
 
   const BossHpUpdateEvent({
+    this.raidId,
+    this.bossName,
+    this.difficultyTier,
     required this.remainingHp,
     this.totalHp,
     this.endTime,
@@ -187,6 +193,9 @@ class RaidSocketService {
             : null;
         _hpController.add(
           BossHpUpdateEvent(
+            raidId: data['raidId']?.toString(),
+            bossName: data['bossName']?.toString(),
+            difficultyTier: data['difficultyTier']?.toString(),
             remainingHp: (rawRemaining as num?)?.toDouble() ?? 0.0,
             totalHp: (rawTotal as num?)?.toDouble(),
             endTime: parsedEndTime,

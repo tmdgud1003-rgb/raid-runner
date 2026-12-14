@@ -137,8 +137,22 @@ class _RaidScreenState extends ConsumerState<RaidScreen> {
   void _showCreateRaidDialog(BuildContext context, WidgetRef ref) {
     final bossNameController = TextEditingController(text: '심연의 카이저');
     final durationController = TextEditingController(text: '45');
-    final targetHpController = TextEditingController(text: '15.0');
-    int startAfterMinutes = 15;
+    final targetHpController = TextEditingController(text: '5.0');
+    String selectedRaidType = 'TIER_RESTRICTED';
+    String selectedMinTier = 'SILVER';
+    String selectedLimitedMinTier = 'ALL';
+    int selectedMaxParticipants = 4;
+    int startAfterMinutes = 0;
+
+    const tierOptions = [
+      'IRON',
+      'BRONZE',
+      'SILVER',
+      'GOLD',
+      'PLATINUM',
+      'DIAMOND',
+      'CHALLENGER',
+    ];
 
     showModalBottomSheet(
       context: context,
@@ -148,7 +162,38 @@ class _RaidScreenState extends ConsumerState<RaidScreen> {
       builder: (ctx) {
         return StatefulBuilder(
           builder: (ctx, setModalState) {
-            return Padding(
+            final isAutoBoss = selectedRaidType == 'RANDOM_AUTO_BOSS';
+            final isLimited = selectedRaidType == 'LIMITED_PARTY';
+
+            Widget buildModeChip(String type, String title, Color color) {
+              final active = selectedRaidType == type;
+              return Expanded(
+                child: PixelButton(
+                  onPressed: () => setModalState(() => selectedRaidType = type),
+                  padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+                  color: active ? color : PixelTheme.darkSlate,
+                  borderColor: active ? PixelTheme.ivory : color.withValues(alpha: 0.6),
+                  shadowColor: PixelTheme.deepForest,
+                  child: Text(
+                    title,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w900,
+                      color: active ? PixelTheme.deepForest : PixelTheme.ivory,
+                    ),
+                  ),
+                ),
+              );
+            }
+
+            final modeDescription = isAutoBoss
+                ? '모든 티어가 인원 제한 없이 무작위 참여! 참가자들의 평균 티어를 계산해 시스템이 보스와 목표 거리를 자동 생성합니다.'
+                : isLimited
+                ? '최대 인원수를 제한해 소규모 정예 파티 느낌으로 진행하는 규칙 지정 레이드입니다.'
+                : '지정한 최소 티어 이상 유저만 참여 가능한 공식 레이드입니다. (인원 무제한)';
+
+            return SingleChildScrollView(
               padding: EdgeInsets.fromLTRB(
                 20,
                 16,
@@ -180,59 +225,175 @@ class _RaidScreenState extends ConsumerState<RaidScreen> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 14),
-                  TextField(
-                    controller: bossNameController,
-                    decoration: InputDecoration(
-                      labelText: '보스 이름',
-                      border: const OutlineInputBorder(
-                        borderRadius: BorderRadius.zero,
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      buildModeChip('TIER_RESTRICTED', '지정 티어', PixelTheme.gold),
+                      const SizedBox(width: 6),
+                      buildModeChip('RANDOM_AUTO_BOSS', '무작위 자동', PixelTheme.mint),
+                      const SizedBox(width: 6),
+                      buildModeChip('LIMITED_PARTY', '소규모 규칙', PixelTheme.aqua),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  PixelPanel(
+                    padding: const EdgeInsets.all(10),
+                    color: PixelTheme.darkSlate,
+                    borderColor: isAutoBoss
+                        ? PixelTheme.mint
+                        : isLimited
+                        ? PixelTheme.aqua
+                        : PixelTheme.gold,
+                    child: Text(
+                      modeDescription,
+                      style: const TextStyle(
+                        color: PixelTheme.ivory,
+                        fontSize: 11.5,
+                        height: 1.45,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
                   ),
                   const SizedBox(height: 12),
+                  if (!isAutoBoss) ...[
+                    TextField(
+                      controller: bossNameController,
+                      decoration: const InputDecoration(
+                        labelText: '보스 이름',
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.zero,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   Row(
                     children: [
                       Expanded(
                         child: TextField(
                           controller: durationController,
                           keyboardType: TextInputType.number,
-                          decoration: InputDecoration(
+                          decoration: const InputDecoration(
                             labelText: '진행 시간 (분)',
-                            border: const OutlineInputBorder(
+                            border: OutlineInputBorder(
                               borderRadius: BorderRadius.zero,
                             ),
                           ),
                         ),
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TextField(
-                          controller: targetHpController,
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
-                          decoration: InputDecoration(
-                            labelText: '목표 거리 / 보스 HP (km)',
-                            border: const OutlineInputBorder(
-                              borderRadius: BorderRadius.zero,
+                      if (!isAutoBoss) ...[
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: TextField(
+                            controller: targetHpController,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            decoration: const InputDecoration(
+                              labelText: '1인당 목표 거리 (km)',
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.zero,
+                              ),
                             ),
                           ),
                         ),
-                      ),
+                      ],
                     ],
                   ),
+                  if (selectedRaidType == 'TIER_RESTRICTED') ...[
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      initialValue: selectedMinTier,
+                      decoration: const InputDecoration(
+                        labelText: '최소 참여 가능 티어 (인원 무제한)',
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.zero,
+                        ),
+                      ),
+                      items: tierOptions
+                          .map(
+                            (tier) => DropdownMenuItem(
+                              value: tier,
+                              child: Text('$tier 티어 이상'),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null) setModalState(() => selectedMinTier = v);
+                      },
+                    ),
+                  ],
+                  if (isLimited) ...[
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: DropdownButtonFormField<int>(
+                            initialValue: selectedMaxParticipants,
+                            decoration: const InputDecoration(
+                              labelText: '최대 정원 (소규모)',
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.zero,
+                              ),
+                            ),
+                            items: const [2, 3, 4, 5, 6, 8, 10]
+                                .map(
+                                  (n) => DropdownMenuItem(
+                                    value: n,
+                                    child: Text('최대 $n명'),
+                                  ),
+                                )
+                                .toList(),
+                            onChanged: (v) {
+                              if (v != null) {
+                                setModalState(() => selectedMaxParticipants = v);
+                              }
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: DropdownButtonFormField<String>(
+                            initialValue: selectedLimitedMinTier,
+                            decoration: const InputDecoration(
+                              labelText: '참여 티어 규칙',
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.zero,
+                              ),
+                            ),
+                            items: [
+                              const DropdownMenuItem(
+                                value: 'ALL',
+                                child: Text('전 티어 허용'),
+                              ),
+                              ...tierOptions.map(
+                                (tier) => DropdownMenuItem(
+                                  value: tier,
+                                  child: Text('$tier 이상'),
+                                ),
+                              ),
+                            ],
+                            onChanged: (v) {
+                              if (v != null) {
+                                setModalState(() => selectedLimitedMinTier = v);
+                              }
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   DropdownButtonFormField<int>(
                     initialValue: startAfterMinutes,
-                    decoration: InputDecoration(
+                    decoration: const InputDecoration(
                       labelText: '레이드 시작 시간 설정',
-                      border: const OutlineInputBorder(
+                      border: OutlineInputBorder(
                         borderRadius: BorderRadius.zero,
                       ),
                     ),
                     items: const [
-                      DropdownMenuItem(value: 0, child: Text('즉시 시작 (테스트용)')),
+                      DropdownMenuItem(value: 0, child: Text('즉시 시작 (바로 입장)')),
                       DropdownMenuItem(
                         value: 15,
                         child: Text('15분 후 시작 (30분 전 대기실)'),
@@ -250,14 +411,24 @@ class _RaidScreenState extends ConsumerState<RaidScreen> {
                   PixelButton(
                     onPressed: () async {
                       final authUser = ref.read(authProvider).user;
-                      final bossName = bossNameController.text.trim().isEmpty
-                          ? '신규 레이드 보스'
-                          : bossNameController.text.trim();
+                      final bossName = isAutoBoss
+                          ? '미지의 보스 (평균 티어 자동 생성)'
+                          : (bossNameController.text.trim().isEmpty
+                              ? '신규 레이드 보스'
+                              : bossNameController.text.trim());
                       final duration =
                           int.tryParse(durationController.text.trim()) ?? 45;
-                      final targetHp =
-                          double.tryParse(targetHpController.text.trim()) ??
-                          15.0;
+                      final targetHp = isAutoBoss
+                          ? 3.0
+                          : (double.tryParse(targetHpController.text.trim()) ??
+                              5.0);
+                      final String? minTierParam = selectedRaidType == 'TIER_RESTRICTED'
+                          ? selectedMinTier
+                          : (isLimited && selectedLimitedMinTier != 'ALL'
+                              ? selectedLimitedMinTier
+                              : null);
+                      final int? maxParticipantsParam =
+                          isLimited ? selectedMaxParticipants : null;
 
                       final created = await ref
                           .read(raidProvider.notifier)
@@ -268,14 +439,19 @@ class _RaidScreenState extends ConsumerState<RaidScreen> {
                             ),
                             durationMinutes: duration,
                             targetHpKm: targetHp,
+                            raidType: selectedRaidType,
+                            minTier: minTierParam,
+                            maxParticipants: maxParticipantsParam,
                             requesterId: authUser?.id,
                             requesterIsAdmin: authUser?.isAdmin,
                           );
 
                       if (!created && context.mounted) {
+                        final errMsg = ref.read(raidProvider).toastNoticeMessage ??
+                            '관리자 ID만 레이드를 개설할 수 있습니다.';
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('관리자 ID만 레이드를 개설할 수 있습니다.'),
+                          SnackBar(
+                            content: Text(errMsg),
                             backgroundColor: Colors.redAccent,
                           ),
                         );
@@ -286,9 +462,13 @@ class _RaidScreenState extends ConsumerState<RaidScreen> {
                     color: PixelTheme.fire,
                     borderColor: PixelTheme.ivory,
                     shadowColor: const Color(0xFF641B16),
-                    child: const Text(
-                      '레이드 개설 및 대기실 오픈',
-                      style: TextStyle(
+                    child: Text(
+                      isAutoBoss
+                          ? '무작위 자동 보스 방 오픈'
+                          : isLimited
+                          ? '소규모 규칙 레이드 방 오픈'
+                          : '지정 티어 레이드 방 오픈',
+                      style: const TextStyle(
                         fontWeight: FontWeight.bold,
                         fontSize: 15,
                         color: PixelTheme.ivory,
@@ -1281,18 +1461,26 @@ class _ElementalRaidRoomCard extends StatelessWidget {
                                   ),
                                 ),
                                 PixelBadge(
+                                  label: room.raidTypeLabel,
+                                  color: room.raidType == 'RANDOM_AUTO_BOSS'
+                                      ? PixelTheme.mint
+                                      : room.raidType == 'LIMITED_PARTY'
+                                      ? PixelTheme.aqua
+                                      : PixelTheme.gold,
+                                ),
+                                PixelBadge(
                                   label: '난이도: ${room.calculatedDifficulty}',
                                   color: accent,
                                 ),
                               ],
                             ),
-                            const SizedBox(height: 4),
+                            const SizedBox(height: 5),
                             Text(
-                              '참여 티어: ${tiers.join(', ')} (${room.durationMinutes}분 제한)',
+                              '${room.ruleSummaryText} (${room.durationMinutes}분 제한)',
                               style: const TextStyle(
-                                color: Colors.white60,
+                                color: Colors.white70,
                                 fontSize: 11,
-                                fontWeight: FontWeight.w600,
+                                fontWeight: FontWeight.w700,
                               ),
                             ),
                           ],
@@ -1315,9 +1503,13 @@ class _ElementalRaidRoomCard extends StatelessWidget {
                         ),
                       ),
                       PixelButton(
-                        onPressed: onTap,
-                        color: PixelTheme.darkSlate,
-                        borderColor: accent,
+                        onPressed: room.isFull == true ? null : onTap,
+                        color: room.isFull == true
+                            ? const Color(0xFF3A1616)
+                            : PixelTheme.darkSlate,
+                        borderColor: room.isFull == true
+                            ? const Color(0xFFE57373)
+                            : accent,
                         highlightColor: accent,
                         shadowColor: PixelTheme.deepForest,
                         padding: const EdgeInsets.symmetric(
@@ -1328,9 +1520,13 @@ class _ElementalRaidRoomCard extends StatelessWidget {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
-                              '${room.remainingTimeBadgeText} · 입장',
+                              room.isFull == true
+                                  ? '정원 마감'
+                                  : '${room.remainingTimeBadgeText} · 입장',
                               style: TextStyle(
-                                color: accent,
+                                color: room.isFull == true
+                                    ? const Color(0xFFFFCDD2)
+                                    : accent,
                                 fontSize: 12,
                                 fontWeight: FontWeight.w900,
                               ),
