@@ -15,9 +15,45 @@ interface RaidSocket extends Socket {
 interface RaidState {
   id: number;
   status: string;
+  end_time: Date;
   total_hp_km: string;
   remaining_hp_km: string;
   target_km_per_user: string;
+}
+
+interface RaidRankingRow {
+  userId: string;
+  nickname: string;
+  distanceKm: number;
+  durationSec: number;
+  avgPaceSec: number | null;
+}
+
+async function fetchRaidRankings(
+  client: import("pg").PoolClient,
+  raidId: number,
+): Promise<RaidRankingRow[]> {
+  const result = await client.query<{
+    user_id: string;
+    nickname: string;
+    contributed_km: string;
+    duration_sec: number;
+    avg_pace: string | null;
+  }>(
+    `SELECT p.user_id, u.nickname, p.contributed_km, p.duration_sec, p.avg_pace
+     FROM raid_participants p
+     JOIN users u ON u.id = p.user_id
+     WHERE p.raid_id = $1 AND p.is_disqualified = FALSE
+     ORDER BY p.contributed_km DESC, p.joined_at ASC`,
+    [raidId],
+  );
+  return result.rows.map((row) => ({
+    userId: row.user_id,
+    nickname: row.nickname,
+    distanceKm: Number(row.contributed_km),
+    durationSec: Number(row.duration_sec ?? 0),
+    avgPaceSec: row.avg_pace !== null ? Number(row.avg_pace) : null,
+  }));
 }
 
 const PROFANITY_WORDS = [
@@ -154,28 +190,39 @@ export function registerRaidSocket(io: Server): void {
             if (!updatedRaid) {
               throw new Error("Raid disappeared while joining.");
             }
-            return { raid: updatedRaid, participantCount: count };
+            const rankings = await fetchRaidRankings(client, raidId);
+            return { raid: updatedRaid, participantCount: count, rankings };
           }
 
           const participants = await client.query<{ count: string }>(
             "SELECT COUNT(*) AS count FROM raid_participants WHERE raid_id = $1 AND is_disqualified = FALSE",
             [raidId],
           );
-          return { raid, participantCount: Number(participants.rows[0]?.count ?? 0) };
+          const rankings = await fetchRaidRankings(client, raidId);
+          return {
+            raid,
+            participantCount: Number(participants.rows[0]?.count ?? 0),
+            rankings,
+          };
         });
 
         await socket.join(roomName(raidId));
         const remainingHpKm = Number(state.raid.remaining_hp_km);
         const totalHpKm = Number(state.raid.total_hp_km);
+        const topRunner = state.rankings[0];
         io.to(roomName(raidId)).emit("boss_hp_update", {
           raidId,
           totalHpKm,
           remainingHpKm,
           remainingHp: remainingHpKm,
+          endTime: state.raid.end_time,
           participantCount: state.participantCount,
           status: state.raid.status,
           lastAttacker: socket.data.nickname,
           damage: 0,
+          rankings: state.rankings,
+          mvpUserId: topRunner?.userId ?? null,
+          mvpNickname: topRunner?.nickname ?? null,
         });
       } catch (error) {
         if (error instanceof Error && error.message === "Raid is not open for joining.") {
@@ -263,7 +310,7 @@ export function registerRaidSocket(io: Server): void {
                WHERE raid_id = $1 AND user_id = $2`,
               [raidId, socket.data.authUser.userId, warnings, disqualified],
             );
-            return { warning: true, warnings, disqualified, raid };
+            return { warning: true as const, warnings, disqualified, raid };
           }
 
           await client.query(
@@ -292,7 +339,8 @@ export function registerRaidSocket(io: Server): void {
           if (!updatedRaid) {
             throw new Error("Raid disappeared while updating boss HP.");
           }
-          return { warning: false, raid: updatedRaid };
+          const rankings = await fetchRaidRankings(client, raidId);
+          return { warning: false as const, raid: updatedRaid, rankings };
         });
 
         if (outcome.warning) {
@@ -307,14 +355,19 @@ export function registerRaidSocket(io: Server): void {
           return;
         }
         const remainingHpKm = Number(outcome.raid.remaining_hp_km);
+        const topRunner = outcome.rankings[0];
         io.to(roomName(raidId)).emit("boss_hp_update", {
           raidId,
           totalHpKm: Number(outcome.raid.total_hp_km),
           remainingHpKm,
           remainingHp: remainingHpKm,
+          endTime: outcome.raid.end_time,
           lastAttacker: socket.data.nickname,
           damage: deltaKm,
           status: outcome.raid.status,
+          rankings: outcome.rankings,
+          mvpUserId: topRunner?.userId ?? null,
+          mvpNickname: topRunner?.nickname ?? null,
         });
       } catch (error) {
         if (error instanceof Error && [
@@ -399,24 +452,22 @@ export function registerRaidSocket(io: Server): void {
       if (!raidId) return;
 
       try {
-        const remainingCount = await withTransaction(async (client) => {
+        const leaveState = await withTransaction(async (client) => {
           await client.query(
             `UPDATE raid_participants
              SET is_disqualified = TRUE, last_synced_at = NOW()
              WHERE raid_id = $1 AND user_id = $2`,
             [raidId, socket.data.authUser.userId],
           );
-          const countResult = await client.query<{ count: string }>(
-            "SELECT COUNT(*) AS count FROM raid_participants WHERE raid_id = $1 AND is_disqualified = FALSE",
-            [raidId],
-          );
-          return Number(countResult.rows[0]?.count ?? 0);
+          const rankings = await fetchRaidRankings(client, raidId);
+          return { remainingCount: rankings.length, rankings };
         });
 
         await socket.leave(roomName(raidId));
         io.to(roomName(raidId)).emit("player_left", {
           nickname: socket.data.nickname,
-          remainingPlayers: remainingCount,
+          remainingPlayers: leaveState.remainingCount,
+          rankings: leaveState.rankings,
         });
       } catch (error) {
         console.error("Failed to handle abandon_raid.", error);

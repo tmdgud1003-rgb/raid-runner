@@ -166,6 +166,8 @@ class MyPageNotifier extends StateNotifier<AsyncValue<MyPageSummary>> {
         isCheckedInToday: current.isCheckedInToday,
         totalRaidCount: current.totalRaidCount,
         raidParticipationCount: current.raidParticipationCount,
+        bestRaidRank: current.bestRaidRank,
+        mvpCount: current.mvpCount,
         tier: current.tier,
         avgPace: recalculatedSoloPace != "--'--\""
             ? recalculatedSoloPace
@@ -226,6 +228,8 @@ class MyPageNotifier extends StateNotifier<AsyncValue<MyPageSummary>> {
         isCheckedInToday: current.isCheckedInToday,
         totalRaidCount: updatedRaidCount,
         raidParticipationCount: updatedRaidParticipationCount,
+        bestRaidRank: current.bestRaidRank,
+        mvpCount: current.mvpCount,
         tier: current.tier,
         avgPace: current.avgPace,
         raidAvgPace: recalculatedRaidPace != "--'--\""

@@ -82,6 +82,8 @@ void main() {
           'raidClearCount': 2,
           'avgPace': 360,
           'raidAvgPace': 315,
+          'bestRaidRank': 1,
+          'mvpCount': 2,
         },
         'runLogs': [
           {
@@ -125,6 +127,8 @@ void main() {
       expect(summary.raidAvgPace, "5'15\"");
       expect(summary.totalRaidCount, 2);
       expect(summary.raidParticipationCount, 3);
+      expect(summary.bestRaidRank, 1);
+      expect(summary.mvpCount, 2);
       final clearedRaid = summary.recentRuns.firstWhere((r) => r.runId == 2);
       final failedRaid = summary.recentRuns.firstWhere((r) => r.runId == 3);
       expect(clearedRaid.raidCleared, isTrue);

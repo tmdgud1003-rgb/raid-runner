@@ -2,21 +2,58 @@ import 'dart:async';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 import '../../../core/constants/api_constants.dart';
 
+class RaidRankSnapshot {
+  final String userId;
+  final String nickname;
+  final double distanceKm;
+  final int durationSec;
+  final double? avgPaceSec;
+
+  const RaidRankSnapshot({
+    required this.userId,
+    required this.nickname,
+    required this.distanceKm,
+    this.durationSec = 0,
+    this.avgPaceSec,
+  });
+
+  factory RaidRankSnapshot.fromJson(Map<String, dynamic> json) {
+    return RaidRankSnapshot(
+      userId: (json['userId'] ?? json['user_id'] ?? '').toString(),
+      nickname: (json['nickname'] ?? '러너').toString(),
+      distanceKm: (json['distanceKm'] as num?)?.toDouble() ??
+          (json['contributed_km'] as num?)?.toDouble() ??
+          0.0,
+      durationSec: (json['durationSec'] as num?)?.toInt() ??
+          (json['duration_sec'] as num?)?.toInt() ??
+          0,
+      avgPaceSec: (json['avgPaceSec'] as num?)?.toDouble() ??
+          (json['avg_pace'] as num?)?.toDouble(),
+    );
+  }
+}
+
 class BossHpUpdateEvent {
   final double remainingHp;
   final double? totalHp;
+  final DateTime? endTime;
   final int? participantCount;
   final String? status;
   final String lastAttacker;
   final double damage;
+  final List<RaidRankSnapshot> rankings;
+  final String? mvpNickname;
 
   const BossHpUpdateEvent({
     required this.remainingHp,
     this.totalHp,
+    this.endTime,
     this.participantCount,
     this.status,
     required this.lastAttacker,
     required this.damage,
+    this.rankings = const [],
+    this.mvpNickname,
   });
 }
 
@@ -43,10 +80,12 @@ class RaidChatMessageEvent {
 class RaidPlayerLeftEvent {
   final String nickname;
   final int remainingPlayers;
+  final List<RaidRankSnapshot> rankings;
 
   const RaidPlayerLeftEvent({
     required this.nickname,
     required this.remainingPlayers,
+    this.rankings = const [],
   });
 }
 
@@ -63,6 +102,7 @@ class RaidSocketService {
   final _playerLeftController = StreamController<RaidPlayerLeftEvent>.broadcast();
   final _connectionController = StreamController<bool>.broadcast();
   final _errorController = StreamController<String>.broadcast();
+  final _timeoutController = StreamController<String>.broadcast();
 
   Stream<BossHpUpdateEvent> get hpStream => _hpController.stream;
   Stream<String> get cheatWarningStream => _cheatController.stream;
@@ -71,11 +111,20 @@ class RaidSocketService {
   Stream<RaidPlayerLeftEvent> get playerLeftStream => _playerLeftController.stream;
   Stream<bool> get connectionStream => _connectionController.stream;
   Stream<String> get errorStream => _errorController.stream;
+  Stream<String> get timeoutStream => _timeoutController.stream;
   bool get isConnected => _isConnected;
 
   dynamic _normalizeRaidId(String raidId) {
     final parsed = int.tryParse(raidId.trim());
     return parsed ?? raidId;
+  }
+
+  List<RaidRankSnapshot> _parseRankings(dynamic raw) {
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map>()
+        .map((item) => RaidRankSnapshot.fromJson(Map<String, dynamic>.from(item)))
+        .toList();
   }
 
   void connectAndJoin({
@@ -133,17 +182,29 @@ class RaidSocketService {
       if (data is Map) {
         final rawRemaining = data['remainingHpKm'] ?? data['remainingHp'];
         final rawTotal = data['totalHpKm'] ?? data['totalHp'];
+        final parsedEndTime = data['endTime'] != null
+            ? DateTime.tryParse(data['endTime'].toString())?.toLocal()
+            : null;
         _hpController.add(
           BossHpUpdateEvent(
             remainingHp: (rawRemaining as num?)?.toDouble() ?? 0.0,
             totalHp: (rawTotal as num?)?.toDouble(),
+            endTime: parsedEndTime,
             participantCount: (data['participantCount'] as num?)?.toInt(),
             status: data['status']?.toString(),
             lastAttacker: data['lastAttacker']?.toString() ?? '파티원',
             damage: (data['damage'] as num?)?.toDouble() ?? 0.0,
+            rankings: _parseRankings(data['rankings']),
+            mvpNickname: data['mvpNickname']?.toString(),
           ),
         );
       }
+    });
+
+    _socket!.on('raid_timeout', (data) {
+      final msg = (data is Map ? data['message']?.toString() : data?.toString()) ??
+          '제한 시간이 종료되어 보스가 도주했습니다.';
+      _timeoutController.add(msg);
     });
 
     _socket!.on('raid_error', (data) {
@@ -192,6 +253,7 @@ class RaidSocketService {
           RaidPlayerLeftEvent(
             nickname: data['nickname']?.toString() ?? '파티원',
             remainingPlayers: (data['remainingPlayers'] as num?)?.toInt() ?? 1,
+            rankings: _parseRankings(data['rankings']),
           ),
         );
       }
@@ -290,5 +352,6 @@ class RaidSocketService {
     _playerLeftController.close();
     _connectionController.close();
     _errorController.close();
+    _timeoutController.close();
   }
 }

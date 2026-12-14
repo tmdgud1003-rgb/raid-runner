@@ -117,6 +117,8 @@ class MyPageSummary {
   final bool isCheckedInToday;
   final int totalRaidCount;
   final int raidParticipationCount;
+  final int? bestRaidRank;
+  final int mvpCount;
   final String tier;
   final String avgPace;
   final String raidAvgPace;
@@ -131,6 +133,8 @@ class MyPageSummary {
     required this.isCheckedInToday,
     required this.totalRaidCount,
     this.raidParticipationCount = 0,
+    this.bestRaidRank,
+    this.mvpCount = 0,
     required this.tier,
     required this.avgPace,
     this.raidAvgPace = "--'--\"",
@@ -144,6 +148,8 @@ class MyPageSummary {
     int? attendanceStreak,
     bool? isCheckedInToday,
     int? raidParticipationCount,
+    int? bestRaidRank,
+    int? mvpCount,
     String? raidAvgPace,
   }) {
     return MyPageSummary(
@@ -156,6 +162,8 @@ class MyPageSummary {
       totalRaidCount: totalRaidCount,
       raidParticipationCount:
           raidParticipationCount ?? this.raidParticipationCount,
+      bestRaidRank: bestRaidRank ?? this.bestRaidRank,
+      mvpCount: mvpCount ?? this.mvpCount,
       tier: tier,
       avgPace: avgPace,
       raidAvgPace: raidAvgPace ?? this.raidAvgPace,
@@ -200,6 +208,12 @@ class MyPageSummary {
         ? parsedParticipation
         : (raidRuns.length > clearCount ? raidRuns.length : clearCount);
 
+    final bestRankRaw = json['bestRaidRank'] ?? stats['bestRaidRank'];
+    final parsedBestRank = bestRankRaw is num
+        ? bestRankRaw.toInt()
+        : int.tryParse(bestRankRaw?.toString() ?? '');
+    final parsedMvpCount = _toInt(json['mvpCount'] ?? stats['mvpCount']);
+
     return MyPageSummary(
       nickname:
           (json['nickname'] ?? user['nickname'])?.toString() ??
@@ -217,6 +231,8 @@ class MyPageSummary {
           json['isCheckedInToday'] as bool? ?? _isToday(lastAttendedDate),
       totalRaidCount: clearCount,
       raidParticipationCount: participationCount,
+      bestRaidRank: parsedBestRank,
+      mvpCount: parsedMvpCount,
       tier: (json['tier'] ?? user['tier'])?.toString() ?? 'BRONZE',
       avgPace: resolvedSoloPace,
       raidAvgPace: resolvedRaidPace,

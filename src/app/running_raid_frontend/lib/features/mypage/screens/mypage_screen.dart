@@ -833,6 +833,11 @@ class MyPageScreen extends ConsumerWidget {
     final raidCheckLabel = data.raidParticipationCount > 0
         ? '${data.totalRaidCount}승 / ${data.raidParticipationCount}참여'
         : '${data.totalRaidCount}회';
+    final mvpLabel = data.bestRaidRank != null
+        ? (data.mvpCount > 0
+            ? '${data.bestRaidRank}위 · MVP ${data.mvpCount}회'
+            : '${data.bestRaidRank}위')
+        : (data.mvpCount > 0 ? 'MVP ${data.mvpCount}회' : '—');
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -863,15 +868,23 @@ class MyPageScreen extends ConsumerWidget {
           children: [
             Expanded(
               child: _RaidStatCard(
+                label: '최고 순위 / MVP',
+                value: mvpLabel,
+                color: PixelTheme.mint,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _RaidStatCard(
                 label: '레이드 총 기여도',
                 value: '${data.raidDistanceKm.toStringAsFixed(2)} km',
                 color: PixelTheme.abyss,
               ),
             ),
-            const SizedBox(width: 8),
-            Expanded(child: _ShoeMileageCard()),
           ],
         ),
+        const SizedBox(height: 8),
+        const _ShoeMileageCard(),
       ],
     );
   }

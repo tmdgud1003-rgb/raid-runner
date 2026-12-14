@@ -12,6 +12,7 @@ class RaidRoom {
   final String id;
   final String bossName;
   final DateTime startTime;
+  final DateTime? endTime;
   final int durationMinutes;
   final double targetHpKm;
   final List<String> participantTiers;
@@ -21,11 +22,28 @@ class RaidRoom {
     required this.id,
     required this.bossName,
     required this.startTime,
+    this.endTime,
     required this.durationMinutes,
     required this.targetHpKm,
     this.participantTiers = const ['SILVER II', 'GOLD III', 'SILVER I'],
     this.hasFirstTimeRunner = false,
   });
+
+  DateTime get effectiveEndTime =>
+      endTime ?? startTime.add(Duration(minutes: durationMinutes));
+
+  RaidRoom copyWith({DateTime? endTime, double? targetHpKm}) {
+    return RaidRoom(
+      id: id,
+      bossName: bossName,
+      startTime: startTime,
+      endTime: endTime ?? this.endTime,
+      durationMinutes: durationMinutes,
+      targetHpKm: targetHpKm ?? this.targetHpKm,
+      participantTiers: participantTiers,
+      hasFirstTimeRunner: hasFirstTimeRunner,
+    );
+  }
 
   String get calculatedDifficulty {
     if (hasFirstTimeRunner) {
@@ -64,12 +82,14 @@ class RaidLobbyParticipant {
 }
 
 class RaidParticipantRank {
+  final String? userId;
   final String nickname;
   final double distanceKm;
   final String pace;
   final bool isMe;
 
   const RaidParticipantRank({
+    this.userId,
     required this.nickname,
     required this.distanceKm,
     required this.pace,
@@ -89,11 +109,14 @@ class RaidBattleState {
   final double mySpeedKmh;
   final int mySpm;
   final int elapsedSeconds;
+  final int remainingSeconds;
   final List<RaidParticipantRank> rankings;
   final List<String> combatLogs;
   final String? cheatWarningMessage;
   final int cheatEventCount;
   final bool isCompleted;
+  final bool isFailed;
+  final String? mvpNickname;
 
   final List<RaidLobbyParticipant> lobbyParticipants;
   final List<RaidChatMessageEvent> chatMessages;
@@ -116,11 +139,14 @@ class RaidBattleState {
     this.mySpeedKmh = 0.0,
     this.mySpm = 0,
     this.elapsedSeconds = 0,
+    this.remainingSeconds = 0,
     this.rankings = const [],
     this.combatLogs = const [],
     this.cheatWarningMessage,
     this.cheatEventCount = 0,
     this.isCompleted = false,
+    this.isFailed = false,
+    this.mvpNickname,
     this.lobbyParticipants = const [],
     this.chatMessages = const [],
     this.kickedReasonMessage,
@@ -129,6 +155,22 @@ class RaidBattleState {
     this.matchingRestrictedUntil,
     this.abandonCount = 0,
   });
+
+  bool get isUrgentTime =>
+      isInBattle && !isCompleted && !isFailed && remainingSeconds > 0 && remainingSeconds <= 300;
+
+  String get remainingTimeFormatted {
+    final safe = remainingSeconds < 0 ? 0 : remainingSeconds;
+    final hours = safe ~/ 3600;
+    final mins = (safe % 3600) ~/ 60;
+    final secs = safe % 60;
+    if (hours > 0) {
+      return '${hours.toString().padLeft(2, '0')}:${mins.toString().padLeft(2, '0')}:${secs.toString().padLeft(2, '0')}';
+    }
+    return '${mins.toString().padLeft(2, '0')}:${secs.toString().padLeft(2, '0')}';
+  }
+
+  RaidParticipantRank? get currentMvp => rankings.isNotEmpty ? rankings.first : null;
 
   bool get isMatchingRestricted {
     if (matchingRestrictedUntil == null) return false;
@@ -164,12 +206,16 @@ class RaidBattleState {
     double? mySpeedKmh,
     int? mySpm,
     int? elapsedSeconds,
+    int? remainingSeconds,
     List<RaidParticipantRank>? rankings,
     List<String>? combatLogs,
     String? cheatWarningMessage,
     bool clearCheatWarning = false,
     int? cheatEventCount,
     bool? isCompleted,
+    bool? isFailed,
+    String? mvpNickname,
+    bool clearMvpNickname = false,
     List<RaidLobbyParticipant>? lobbyParticipants,
     List<RaidChatMessageEvent>? chatMessages,
     String? kickedReasonMessage,
@@ -193,6 +239,7 @@ class RaidBattleState {
       mySpeedKmh: mySpeedKmh ?? this.mySpeedKmh,
       mySpm: mySpm ?? this.mySpm,
       elapsedSeconds: elapsedSeconds ?? this.elapsedSeconds,
+      remainingSeconds: remainingSeconds ?? this.remainingSeconds,
       rankings: rankings ?? this.rankings,
       combatLogs: combatLogs ?? this.combatLogs,
       cheatWarningMessage: clearCheatWarning
@@ -200,6 +247,8 @@ class RaidBattleState {
           : (cheatWarningMessage ?? this.cheatWarningMessage),
       cheatEventCount: cheatEventCount ?? this.cheatEventCount,
       isCompleted: isCompleted ?? this.isCompleted,
+      isFailed: isFailed ?? this.isFailed,
+      mvpNickname: clearMvpNickname ? null : (mvpNickname ?? this.mvpNickname),
       lobbyParticipants: lobbyParticipants ?? this.lobbyParticipants,
       chatMessages: chatMessages ?? this.chatMessages,
       kickedReasonMessage: clearKickedReason
@@ -231,6 +280,7 @@ class RaidNotifier extends Notifier<RaidBattleState> {
   StreamSubscription? _playerLeftSub;
   StreamSubscription? _connSub;
   StreamSubscription? _errorSub;
+  StreamSubscription? _timeoutSub;
   StreamSubscription<TrackingSnapshot>? _trackerSub;
 
   double _pendingDeltaKm = 0.0;
@@ -277,6 +327,7 @@ class RaidNotifier extends Notifier<RaidBattleState> {
       _playerLeftSub?.cancel();
       _connSub?.cancel();
       _errorSub?.cancel();
+      _timeoutSub?.cancel();
       _trackerSub?.cancel();
       _socketService.dispose();
       _trackerService.dispose();
@@ -431,13 +482,18 @@ class RaidNotifier extends Notifier<RaidBattleState> {
             final totalHp = (map['totalHpKm'] as num?)?.toDouble() ??
                 (map['targetKmPerUser'] as num?)?.toDouble() ??
                 15.0;
+            final parsedStart = DateTime.tryParse(
+                  (map['startTime'] ?? '').toString(),
+                )?.toLocal() ??
+                DateTime.now();
+            final parsedEnd = map['endTime'] != null
+                ? DateTime.tryParse(map['endTime'].toString())?.toLocal()
+                : null;
             return RaidRoom(
               id: (map['id'] ?? '').toString(),
               bossName: (map['bossName'] ?? '레이드 보스').toString(),
-              startTime: DateTime.tryParse(
-                    (map['startTime'] ?? '').toString(),
-                  )?.toLocal() ??
-                  DateTime.now(),
+              startTime: parsedStart,
+              endTime: parsedEnd,
               durationMinutes:
                   (map['durationMinutes'] as num?)?.toInt() ?? 45,
               targetHpKm: totalHp > 0 ? totalHp : 15.0,
@@ -540,6 +596,66 @@ class RaidNotifier extends Notifier<RaidBattleState> {
     }
   }
 
+  String _formatPaceSec(double? paceSec, double distanceKm, int durationSec) {
+    final effectiveSec = (paceSec != null && paceSec > 0)
+        ? paceSec.round()
+        : (distanceKm >= 0.01 && durationSec > 0
+            ? (durationSec / distanceKm).round()
+            : 0);
+    if (effectiveSec <= 0) return "--'--\"";
+    final min = effectiveSec ~/ 60;
+    final sec = effectiveSec % 60;
+    return "$min'${sec.toString().padLeft(2, '0')}\"";
+  }
+
+  List<RaidParticipantRank> _mergeServerRankings(List<RaidRankSnapshot> serverRankings) {
+    final merged = serverRankings.map((item) {
+      final isMe = (item.userId.isNotEmpty && item.userId == _currentUserId) ||
+          item.nickname == _currentNickname;
+      final distance = isMe && state.myDistanceKm > item.distanceKm
+          ? state.myDistanceKm
+          : item.distanceKm;
+      final pace = isMe && state.myDistanceKm >= 0.01 && state.elapsedSeconds > 0
+          ? state.myPaceFormatted
+          : _formatPaceSec(item.avgPaceSec, item.distanceKm, item.durationSec);
+      return RaidParticipantRank(
+        userId: item.userId,
+        nickname: item.nickname,
+        distanceKm: distance,
+        pace: pace,
+        isMe: isMe,
+      );
+    }).toList();
+
+    if (state.isInBattle && !merged.any((r) => r.isMe)) {
+      merged.add(
+        RaidParticipantRank(
+          userId: _currentUserId,
+          nickname: _currentNickname,
+          distanceKm: state.myDistanceKm,
+          pace: state.myPaceFormatted,
+          isMe: true,
+        ),
+      );
+    }
+
+    merged.sort((a, b) => b.distanceKm.compareTo(a.distanceKm));
+    return merged;
+  }
+
+  void _handleRaidTimeout(String message) {
+    if (!state.isInBattle || state.isCompleted || state.isFailed) return;
+    _stopBattleTimersAndTracker();
+    state = state.copyWith(
+      isFailed: true,
+      remainingSeconds: 0,
+      combatLogs: [
+        '⌛ $message',
+        ...state.combatLogs,
+      ].take(6).toList(),
+    );
+  }
+
   void _attachSocketListeners() {
     _connSub?.cancel();
     _connSub = _socketService.connectionStream.listen((connected) {
@@ -551,14 +667,21 @@ class RaidNotifier extends Notifier<RaidBattleState> {
       state = state.copyWith(toastNoticeMessage: errorMsg);
     });
 
+    _timeoutSub?.cancel();
+    _timeoutSub = _socketService.timeoutStream.listen((msg) {
+      _handleRaidTimeout(msg);
+    });
+
     _hpSub?.cancel();
     _hpSub = _socketService.hpStream.listen((event) {
       final effectiveMaxHp = (event.totalHp != null && event.totalHp! > 0)
           ? event.totalHp!
           : state.bossMaxHp;
       final nextHp = event.remainingHp.clamp(0.0, effectiveMaxHp);
+      final failed = event.status == 'FAILED' && !state.isCompleted;
       final completed =
-          event.status == 'CLEARED' || (effectiveMaxHp > 0 && nextHp <= 0.005);
+          !failed &&
+          (event.status == 'CLEARED' || (effectiveMaxHp > 0 && nextHp <= 0.005));
       final updatedLogs = event.damage > 0
           ? [
               '⚔️ ${event.lastAttacker}의 타격! -${event.damage.toStringAsFixed(2)}km',
@@ -570,15 +693,33 @@ class RaidNotifier extends Notifier<RaidBattleState> {
               ...state.combatLogs,
             ].take(6).toList();
 
-      if (completed) {
+      final updatedRankings = event.rankings.isNotEmpty
+          ? _mergeServerRankings(event.rankings)
+          : state.rankings;
+      final updatedRoom = (state.activeRoom != null && event.endTime != null)
+          ? state.activeRoom!.copyWith(endTime: event.endTime)
+          : state.activeRoom;
+      final nextRemainingSec = updatedRoom != null
+          ? updatedRoom.effectiveEndTime.difference(DateTime.now()).inSeconds.clamp(0, 86400)
+          : state.remainingSeconds;
+      final resolvedMvp = updatedRankings.isNotEmpty
+          ? updatedRankings.first.nickname
+          : event.mvpNickname;
+
+      if (completed || failed) {
         _stopBattleTimersAndTracker();
       }
 
       state = state.copyWith(
+        activeRoom: updatedRoom,
         bossMaxHp: effectiveMaxHp,
         bossRemainingHp: completed ? 0.0 : nextHp,
+        remainingSeconds: failed ? 0 : nextRemainingSec,
+        rankings: updatedRankings,
+        mvpNickname: resolvedMvp,
         combatLogs: updatedLogs,
         isCompleted: completed,
+        isFailed: failed || state.isFailed,
       );
     });
 
@@ -609,6 +750,13 @@ class RaidNotifier extends Notifier<RaidBattleState> {
 
     _playerLeftSub?.cancel();
     _playerLeftSub = _socketService.playerLeftStream.listen((event) {
+      if (event.rankings.isNotEmpty) {
+        final merged = _mergeServerRankings(event.rankings);
+        state = state.copyWith(
+          rankings: merged,
+          mvpNickname: merged.isNotEmpty ? merged.first.nickname : state.mvpNickname,
+        );
+      }
       _applyPlayerLeftScaleDown(event.nickname);
     });
   }
@@ -813,11 +961,16 @@ class RaidNotifier extends Notifier<RaidBattleState> {
 
     final initialRanks = [
       RaidParticipantRank(
-          nickname: nickname, distanceKm: 0.0, pace: "--'--\"", isMe: true),
+          userId: userId,
+          nickname: nickname,
+          distanceKm: 0.0,
+          pace: "--'--\"",
+          isMe: true),
       ...state.lobbyParticipants
           .where((p) => p.userId != userId && p.nickname != nickname)
           .map(
             (p) => RaidParticipantRank(
+              userId: p.userId,
               nickname: p.nickname,
               distanceKm: 0.0,
               pace: "--'--\"",
@@ -825,21 +978,34 @@ class RaidNotifier extends Notifier<RaidBattleState> {
           ),
     ];
 
+    final effectiveRoom = room.endTime != null
+        ? room
+        : room.copyWith(
+            endTime: DateTime.now().add(Duration(minutes: room.durationMinutes)),
+          );
+    final initialRemainingSec = effectiveRoom.effectiveEndTime
+        .difference(DateTime.now())
+        .inSeconds
+        .clamp(0, 86400);
+
     state = state.copyWith(
-      activeLobbyRoomId: room.id,
-      activeRoom: room,
+      activeLobbyRoomId: effectiveRoom.id,
+      activeRoom: effectiveRoom,
       isInBattle: true,
-      bossMaxHp: room.targetHpKm,
-      bossRemainingHp: room.targetHpKm,
+      bossMaxHp: effectiveRoom.targetHpKm,
+      bossRemainingHp: effectiveRoom.targetHpKm,
       myDistanceKm: 0.0,
       mySpeedKmh: 0.0,
       mySpm: 0,
       elapsedSeconds: 0,
+      remainingSeconds: initialRemainingSec,
       rankings: initialRanks,
-      combatLogs: ['🔥 [${room.bossName}] 레이드 전투에 입장했습니다!'],
+      mvpNickname: initialRanks.isNotEmpty ? initialRanks.first.nickname : null,
+      combatLogs: ['🔥 [${effectiveRoom.bossName}] 레이드 전투에 입장했습니다!'],
       clearCheatWarning: true,
       clearToastNotice: true,
       isCompleted: false,
+      isFailed: initialRemainingSec <= 0,
     );
 
     await _trackerSub?.cancel();
@@ -849,8 +1015,22 @@ class RaidNotifier extends Notifier<RaidBattleState> {
 
     _battleSecondTimer?.cancel();
     _battleSecondTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (state.isInBattle && !state.isCompleted) {
-        state = state.copyWith(elapsedSeconds: state.elapsedSeconds + 1);
+      if (state.isInBattle && !state.isCompleted && !state.isFailed) {
+        final nextRemaining = (state.activeRoom?.effectiveEndTime
+                    .difference(DateTime.now())
+                    .inSeconds ??
+                0)
+            .clamp(0, 86400);
+        if (nextRemaining <= 0) {
+          _handleRaidTimeout(
+            '[${state.activeRoom?.bossName ?? "보스"}] 제한 시간이 종료되어 보스가 도주했습니다.',
+          );
+          return;
+        }
+        state = state.copyWith(
+          elapsedSeconds: state.elapsedSeconds + 1,
+          remainingSeconds: nextRemaining,
+        );
       }
     });
 
@@ -858,6 +1038,7 @@ class RaidNotifier extends Notifier<RaidBattleState> {
     _delta10SecTimer = Timer.periodic(const Duration(seconds: 10), (_) {
       if (state.isInBattle &&
           !state.isCompleted &&
+          !state.isFailed &&
           state.activeRoom != null &&
           _socketService.isConnected &&
           _pendingDeltaKm > 0) {
@@ -941,6 +1122,7 @@ class RaidNotifier extends Notifier<RaidBattleState> {
       mySpm: snap.spm,
       bossRemainingHp: nextHp,
       rankings: updatedRanks,
+      mvpNickname: updatedRanks.isNotEmpty ? updatedRanks.first.nickname : state.mvpNickname,
       combatLogs: updatedLogs,
       isCompleted: defeated,
     );
@@ -1037,6 +1219,31 @@ class RaidNotifier extends Notifier<RaidBattleState> {
     );
   }
 
+  Future<void> confirmRaidFailedAndReturnToLobby() async {
+    final activeRoom = state.activeRoom;
+    final bossName = activeRoom?.bossName ?? '레이드 보스';
+    final avgPaceSec = state.myDistanceKm >= 0.01 && state.elapsedSeconds > 0
+        ? (state.elapsedSeconds / state.myDistanceKm)
+        : null;
+
+    if (activeRoom != null && int.tryParse(activeRoom.id.trim()) != null) {
+      try {
+        await _dio.post(
+          ApiConstants.raidFinish(activeRoom.id),
+          data: {
+            'durationSec': state.elapsedSeconds,
+            'avgPace': ?avgPaceSec,
+          },
+        );
+      } catch (_) {}
+    }
+
+    _syncRaidToMyPage(isDefeated: false);
+    await exitRaidBattle(
+      toastMessage: '⌛ [$bossName] 제한 시간이 종료되어 보스가 도주했습니다.',
+    );
+  }
+
   Future<void> abandonRaidWithPenalty() async {
     const rpPenalty = -15;
     final restrictedUntil = DateTime.now().add(const Duration(minutes: 30));
@@ -1100,6 +1307,9 @@ class RaidNotifier extends Notifier<RaidBattleState> {
       isInBattle: false,
       activeRoom: null,
       isCompleted: false,
+      isFailed: false,
+      remainingSeconds: 0,
+      clearMvpNickname: true,
       clearCheatWarning: true,
       toastNoticeMessage: toastMessage,
     );

@@ -107,7 +107,7 @@ const raidStatusTask = cron.schedule("* * * * *", async () => {
 
   const run = (async () => {
     try {
-      await pool.query(`
+      const updated = await pool.query<{ id: string; boss_name: string; status: string }>(`
         UPDATE raids
         SET status = CASE
           WHEN end_time <= NOW() THEN 'FAILED'
@@ -121,7 +121,19 @@ const raidStatusTask = cron.schedule("* * * * *", async () => {
             OR (start_time <= NOW() AND status IN ('SCHEDULED', 'WAITING'))
             OR (start_time <= NOW() + INTERVAL '30 minutes' AND status = 'SCHEDULED')
           )
+        RETURNING id, boss_name, status
       `);
+
+      for (const raid of updated.rows) {
+        if (raid.status === "FAILED") {
+          io.to(`raid:${raid.id}`).emit("raid_timeout", {
+            raidId: Number(raid.id),
+            bossName: raid.boss_name,
+            status: "FAILED",
+            message: `[${raid.boss_name}] 제한 시간이 종료되어 보스가 도주했습니다.`,
+          });
+        }
+      }
     } catch (error) {
       console.error("Raid status scheduler failed; it will retry on the next minute.", error);
     }

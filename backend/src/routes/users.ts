@@ -30,6 +30,8 @@ usersRouter.get(["/me", "/summary"], verifyToken, async (req, res) => {
         raid_clear_count: string;
         avg_pace: string;
         raid_avg_pace: string;
+        best_raid_rank: string | null;
+        mvp_count: string;
       }>(
         `SELECT
            u.id, u.email, u.nickname, u.profile_image_url, u.role, u.tier, u.cp_score,
@@ -80,7 +82,36 @@ usersRouter.get(["/me", "/summary"], verifyToken, async (req, res) => {
                 AND p.avg_pace > 0
                 AND p.contributed_km > p.mypage_reset_contributed_km),
              0
-           ) AS raid_avg_pace
+           ) AS raid_avg_pace,
+           (SELECT MIN(ranked.rank_num)
+            FROM (
+              SELECT p.user_id,
+                     RANK() OVER (PARTITION BY p.raid_id ORDER BY p.contributed_km DESC) AS rank_num
+              FROM raid_participants p
+              JOIN raids r ON r.id = p.raid_id
+              WHERE r.status = 'CLEARED'
+                AND p.is_disqualified = FALSE
+                AND p.contributed_km > 0
+                AND (p.contributed_km > p.mypage_reset_contributed_km
+                     OR p.joined_at > COALESCE(u.mypage_records_reset_at, '-infinity'::timestamptz))
+            ) ranked
+            WHERE ranked.user_id = u.id) AS best_raid_rank,
+           COALESCE(
+             (SELECT COUNT(*)
+              FROM (
+                SELECT p.user_id,
+                       RANK() OVER (PARTITION BY p.raid_id ORDER BY p.contributed_km DESC) AS rank_num
+                FROM raid_participants p
+                JOIN raids r ON r.id = p.raid_id
+                WHERE r.status = 'CLEARED'
+                  AND p.is_disqualified = FALSE
+                  AND p.contributed_km > 0
+                  AND (p.contributed_km > p.mypage_reset_contributed_km
+                       OR p.joined_at > COALESCE(u.mypage_records_reset_at, '-infinity'::timestamptz))
+              ) ranked
+              WHERE ranked.user_id = u.id AND ranked.rank_num = 1),
+             0
+           ) AS mvp_count
          FROM users u WHERE u.id = $1`,
         [userId],
       ),
@@ -140,6 +171,8 @@ usersRouter.get(["/me", "/summary"], verifyToken, async (req, res) => {
         raidClearCount: Number(user.raid_clear_count),
         avgPace: Number(user.avg_pace),
         raidAvgPace: Number(user.raid_avg_pace),
+        bestRaidRank: user.best_raid_rank !== null ? Number(user.best_raid_rank) : null,
+        mvpCount: Number(user.mvp_count),
       },
       runLogs: runsResult.rows,
       raidLogs: raidLogsResult.rows.map((raid) => ({
